@@ -1,4 +1,39 @@
-# Meal vision function
+# Nhost functions
+
+## Voice
+
+`tts.ts` keeps the Google Cloud Text-to-Speech key server-side. The app sends
+one sentence-sized chunk and the user's Nhost access token; the function verifies
+the token, reserves a `voice_tts` slot in the same quota table as meal vision,
+and returns WAV-wrapped LINEAR16 for `en-US-Chirp3-HD-Achernar`.
+
+Set these in **Nhost Dashboard → Settings → Environment variables**:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `GOOGLE_TTS_API_KEY` | required | Google Cloud API key restricted to Text-to-Speech |
+| `GOOGLE_TTS_VOICE` | `en-US-Chirp3-HD-Achernar` | Chirp 3 HD voice name |
+| `TTS_DAILY_LIMIT` | `200` | Sentence chunks per user per UTC day |
+| `TTS_MONTHLY_LIMIT` | `2000` | Sentence chunks per user per UTC month |
+| `TTS_GLOBAL_DAILY_LIMIT` | `2500` | Project-wide daily ceiling |
+| `TTS_TIMEOUT_MS` | `8000` | Google timeout (Nhost Starter functions stop at 10s) |
+
+Enable the **Cloud Text-to-Speech API** in the Google Cloud project, then create
+an API key with an API restriction to that service. Do not put the key in
+`mobile/.env`, the app bundle, or the APK.
+
+Push `functions/tts.ts`; Nhost deploys it at `/v1/tts`. The app derives that URL
+from the existing Nhost subdomain and region, or uses
+`EXPO_PUBLIC_TTS_ENDPOINT` when set:
+
+```dotenv
+EXPO_PUBLIC_TTS_ENDPOINT=https://<subdomain>.functions.<region>.nhost.run/v1/tts
+```
+
+If the function is missing, unconfigured, over quota, offline, or slow, the app
+falls back to the platform voice. It never leaves the assistant mute.
+
+## Meal vision
 
 `meal-vision.ts` is the only place the Gemini key lives. The app sends one photo
 and the user's Nhost access token; the function verifies the token, reserves a
