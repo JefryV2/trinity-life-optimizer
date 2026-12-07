@@ -1,5 +1,6 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import Svg, { Defs, Line, Pattern, Rect } from 'react-native-svg';
 
@@ -9,9 +10,12 @@ import { Icon } from '@/components/ui/icon';
 import { Screen } from '@/components/ui/screen';
 import { LoadingState } from '@/components/ui/states';
 import { useDashboard } from '@/features/dashboard/use-dashboard';
-import { formatStamp } from '@/lib/format';
-import type { PillarKey } from '@/lib/score';
+import { useProfile } from '@/features/profile/use-profile';
+import { addDays, formatStamp, isoDate } from '@/lib/format';
+import type { Contribution, PillarKey, ScoreReport } from '@/lib/score';
 import { ACTION_HINT, PILLAR_COLOR, PILLAR_ROUTE } from '@/lib/score-labels';
+import { supabase } from '@/lib/supabase';
+import { DEFAULT_TARGETS } from '@/lib/targets';
 import { radius, space, useTheme } from '@/theme';
 
 const pillarLabel = (key: PillarKey) => {
@@ -20,6 +24,16 @@ const pillarLabel = (key: PillarKey) => {
 };
 
 const routeFor = (key: PillarKey) => PILLAR_ROUTE[key] ?? '/(tabs)';
+
+/** One window for "this week", one for "the last three months". */
+const WEEK_DAYS = 7;
+const MONTH_DAYS = 90;
+const PEOPLE_TARGET = 5;
+const MOOD_SCALE = 10;
+
+/** A real minus sign: "−5" is a number, "-5" is a hyphen that reads as a dash. */
+const MINUS = '\u2212';
+const ARROW = '\u2192';
 
 const Hatch = ({ color }: { color: string }) => (
   <Svg width="100%" height="100%">
@@ -38,13 +52,11 @@ const Hatch = ({ color }: { color: string }) => (
   </Svg>
 );
 
-const SegmentBar = ({
-  ratio,
-  color,
-}: {
-  ratio: number;
-  color: string;
-}) => {
+/**
+ * The hatched part earns nothing today, but it is not locked: the trailing
+ * label names the ceiling, and the bar itself carries no pillar colour.
+ */
+const SegmentBar = ({ ratio, endLabel }: { ratio: number; endLabel: string }) => {
   const { colors } = useTheme();
   const filled = Math.max(0, Math.min(1, ratio));
 
@@ -64,21 +76,144 @@ const SegmentBar = ({
           top: 0,
           bottom: 0,
           width: `${filled * 100}%`,
-          backgroundColor: color,
+          backgroundColor: colors.textTertiary,
         }}
       />
       {filled < 1 ? (
         <View style={{ position: 'absolute', left: `${filled * 100}%`, right: 0, top: 0, bottom: 0 }}>
-          <Hatch color={color} />
+          <Hatch color={colors.textTertiary} />
         </View>
       ) : null}
+      <View
+        style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          top: 0,
+          bottom: 0,
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          paddingHorizontal: 7,
+        }}
+      >
+        <AppText variant="footnote" style={{ color: colors.text }}>
+          {`${Math.round(filled * 100)}%`}
+        </AppText>
+        <AppText variant="footnote" tone="secondary">
+          {endLabel}
+        </AppText>
+      </View>
     </View>
   );
+};
+
+/** "22 of 60 pts" only means something next to the input that earned it. */
+const inputNote = (item: Contribution) => {
+  switch (item.key) {
+    case 'savings': {
+      const rate = Number(item.display.replace('% saved', ''));
+      if (!Number.isFinite(rate)) return item.display;
+      // The goal is a fixed rate, never back-solved from today's ratio:
+      // inverting the ratio turns an 11% saver's target into "545% scores 60/60".
+      const target = DEFAULT_TARGETS.savingsRatePct;
+      return `you saved ${rate}% of income; ${target}% scores ${item.max}/${item.max}`;
+    }
+    case 'spend': {
+      const spent = Number(item.display.replace('% of income spent', ''));
+      if (!Number.isFinite(spent)) return item.display;
+      return `you spent ${spent}% of income; 0% scores ${item.max}/${item.max}`;
+    }
+    case 'contact':
+      return `you reached ${item.display}; ${PEOPLE_TARGET} in 7 days scores ${item.max}/${item.max}`;
+    case 'mood':
+      return `they rated it ${item.display}; ${MOOD_SCALE}/${MOOD_SCALE} scores ${item.max}/${item.max}`;
+    case 'mental':
+      return `mood and stress: ${item.display}; ${MOOD_SCALE}/${MOOD_SCALE} mood scores ${item.max}/${item.max}`;
+    default:
+      return item.display;
+  }
+};
+
+/** What the pinned action opens: a form when one exists, else the pillar. */
+const ACTION_LABEL: Record<string, string> = {
+  steps: 'Log steps',
+  sleep: 'Log sleep',
+  exercise: 'Log a workout',
+  water: 'Log water',
+  mental: 'Log mood',
+  savings: 'Add income',
+  spend: 'Add an expense',
+  contact: 'Log contact',
+  mood: 'Log how it felt',
+};
+
+const actionFor = (key: string) => ACTION_LABEL[key] ?? 'Open';
+
+const previewFor = (key: string) =>
+  key === 'savings' ? 'Raise savings rate' : (ACTION_HINT[key] ?? 'Next step');
+
+interface HistoryRow {
+  date: string;
+  total: number;
+  health: number;
+  wealth: number;
+  bonds: number;
+}
+
+const mean = (values: number[]) =>
+  values.length > 0
+    ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length)
+    : null;
+
+const historyKey = (userId: string | undefined) => ['score-history', userId] as const;
+
+const SLOW_QUERY = { staleTime: 60_000, retry: false };
+
+/**
+ * Daily snapshots the dashboard already writes. They are what let the screen
+ * answer "compared with what?" instead of showing a number in a vacuum.
+ */
+const useScoreHistory = (userId: string | undefined) => {
+  return useQuery({
+    queryKey: historyKey(userId),
+    enabled: Boolean(userId),
+    ...SLOW_QUERY,
+    queryFn: async (): Promise<HistoryRow[]> => {
+      const since = isoDate(addDays(new Date(), -MONTH_DAYS - WEEK_DAYS));
+      const { data, error } = await supabase
+        .from('score_snapshots')
+        .select('date,total,health,wealth,bonds')
+        .eq('user_id', userId!)
+        .gte('date', since)
+        .order('date', { ascending: true });
+      if (error) throw new Error(error.message);
+      return (data ?? []) as HistoryRow[];
+    },
+  });
+};
+
+
+/** Which form (if any) each input can be moved from, and what it scores. */
+const ADD_FORM: Record<string, string> = {
+  steps: 'steps',
+  sleep: 'sleep',
+  exercise: 'exercise',
+  water: 'hydration',
+  mental: 'mental',
+  savings: 'transaction',
+  spend: 'transaction',
+  contact: 'interaction',
+  mood: 'mental',
 };
 
 export default function Why() {
   const { colors } = useTheme();
   const { data, isPending } = useDashboard();
+  const { data: profileData } = useProfile();
+  const queryClient = useQueryClient();
+  const userId = profileData?.profile?.id;
+  const history = useScoreHistory(userId);
   const [picked, setPicked] = useState<PillarKey | null>(null);
 
   const report = data?.score;
@@ -87,10 +222,47 @@ export default function Why() {
   const activeKey = picked ?? report?.weakest ?? 'health';
   const active = report?.pillars.find((pillar) => pillar.key === activeKey);
   const trackedInputs = active?.contributions.filter((item) => item.tracked) ?? [];
-  const activeColor = PILLAR_COLOR[activeKey] ?? colors.primary;
+
+  // Today's snapshot is the reading on screen, so every comparison leaves it out.
+  // When history has not loaded yet the screen says "first reading" rather than
+  // inventing a comparison it cannot back up.
+  const earlier = (history.data ?? []).filter((row) => row.date !== isoDate());
+  const lastWeek = earlier.slice(-WEEK_DAYS);
+  const lastQuarter = earlier.slice(-MONTH_DAYS);
+  const averageTotal = mean(lastQuarter.map((row) => row.total));
+
+  // Direction, not colour, says which way a pillar moved: the bar is colour,
+  // the glyph and the +/− sign are trend.
+  const pillarDelta = (key: PillarKey) => {
+    if (!active) return null;
+    const average = mean(lastWeek.map((row) => row[key]));
+    return average === null ? null : Math.round(active.value - average);
+  };
+
+  const calledUp = () => {
+    void queryClient.invalidateQueries({ queryKey: ['score-history'] });
+  };
+
+  const stepFor = (key: string, pillar: PillarKey) => {
+    // Rows the user can move directly open their own form; the rest land where
+    // the input lives, so nothing on this screen is a dead end.
+    if (ADD_FORM[key]) {
+      calledUp();
+      router.push({ pathname: '/add/[form]', params: { form: ADD_FORM[key] } });
+      return;
+    }
+    router.push(routeFor(pillar) as never);
+  };
 
   return (
-    <Screen contentContainerStyle={{ paddingTop: space.xl, gap: space.lg }}>
+    <Screen
+      contentContainerStyle={{ paddingTop: space.xl, gap: space.lg }}
+      footer={
+        report ? (
+          <NextStep report={report} average={averageTotal} onStep={stepFor} />
+        ) : null
+      }
+    >
       <View
         style={{
           minHeight: 44,
@@ -110,101 +282,99 @@ export default function Why() {
 
       {report && active ? (
         <>
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'flex-end',
-              justifyContent: 'space-between',
-              gap: space.lg,
-            }}
-          >
-            <AppText
-              variant="title"
-              style={{ fontSize: 52, lineHeight: 54, letterSpacing: -2.4 }}
-            >
-              Why
-            </AppText>
-            <View style={{ alignItems: 'flex-end', gap: 1 }}>
-              <AppText variant="caption" tone="tertiary">
-                LIFE SCORE
+          <View style={{ gap: space.sm }}>
+            <AppText variant="title">Where your score comes from</AppText>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: space.sm }}>
+              <AppText
+                variant="display"
+                selectable
+                accessibilityLabel={`${report.total} of 100 points`}
+                style={{ fontSize: 52, lineHeight: 54, letterSpacing: -2.4 }}
+              >
+                {report.total}
               </AppText>
-              <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 2 }}>
-                <AppText
-                  variant="display"
-                  selectable
-                  style={{ fontSize: 56, lineHeight: 56, letterSpacing: -3 }}
-                >
-                  {report.total}
-                </AppText>
-                <AppText
-                  variant="footnote"
-                  tone="tertiary"
-                  style={{ paddingBottom: 7 }}
-                >
-                  /100
+              <View style={{ paddingBottom: 5 }}>
+                <AppText variant="footnote" tone="tertiary">
+                  {'of 100 points'}
                 </AppText>
               </View>
+              <View style={{ flex: 1 }} />
+              <AppText variant="footnote" tone="secondary" style={{ paddingBottom: 6 }}>
+                {averageTotal !== null
+                  ? `3-month average ${averageTotal}`
+                  : 'today is the first reading'}
+              </AppText>
             </View>
           </View>
 
           <AppText variant="body" style={{ lineHeight: 22 }}>
-            {report.total === 0 ? (
-              'Nothing logged yet. One entry is enough to start the reading.'
-            ) : (
-              <>
-                <AppText style={{ color: PILLAR_COLOR[report.strongest] }}>
-                  {strongest?.label ?? ''}
-                </AppText>
-                {' is carrying you. '}
-                <AppText style={{ color: PILLAR_COLOR[report.weakest] }}>
-                  {weakest?.label ?? ''}
-                </AppText>
-                {' has the most room.'}
-              </>
-            )}
+            {report.total === 0
+              ? 'Nothing logged yet. One entry is enough to start the reading.'
+              : `Every input has a ceiling, so the total is ${report.total} of 100 points.`}
           </AppText>
 
           <View style={{ gap: space.md }}>
-            <View style={{ flexDirection: 'row', gap: space.lg }}>
+            <View style={{ flexDirection: 'row', gap: space.md }}>
               {report.pillars.map((pillar) => {
                 const selected = pillar.key === activeKey;
                 const color = PILLAR_COLOR[pillar.key] ?? colors.primary;
+                const delta = pillarDelta(pillar.key);
                 return (
-                  <Pressable
-                    key={pillar.key}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected }}
-                    accessibilityLabel={`${pillar.label}, ${Math.round(pillar.value)}`}
-                    onPress={() => setPicked(pillar.key)}
-                    style={({ pressed }) => ({
-                      flex: 1,
-                      gap: 2,
-                      opacity: pressed ? 0.65 : 1,
-                    })}
-                  >
-                    <AppText
-                      variant="numeric"
-                      style={{
-                        fontSize: 30,
-                        lineHeight: 34,
-                        color,
-                        opacity: selected ? 1 : 0.55,
-                      }}
+                  <View key={pillar.key} style={{ flex: 1, gap: 4 }}>
+                    <Pressable
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected }}
+                      accessibilityLabel={`${pillar.label}, ${Math.round(pillar.value)} of 100 points`
+                        + (delta === null
+                          ? ''
+                          : `, ${Math.abs(delta)} ${delta === 0 ? 'level' : delta > 0 ? 'above' : 'below'} its 7-day average`)
+                      }
+                      onPress={() => setPicked(pillar.key)}
+                      style={({ pressed }) => ({
+                        gap: 2,
+                        padding: space.sm,
+                        borderRadius: radius.inner,
+                        borderWidth: 1,
+                        borderColor: selected ? color : colors.separator,
+                        opacity: pressed ? 0.65 : 1,
+                      })}
                     >
-                      {Math.round(pillar.value)}
-                    </AppText>
-                    <AppText variant="caption" tone="tertiary">
-                      {pillar.label}
-                    </AppText>
+                      <AppText variant="caption" tone={selected ? 'primary' : 'tertiary'} numberOfLines={1}>
+                        {pillar.label}
+                      </AppText>
+                      <AppText variant="numeric" style={{ fontSize: 26, lineHeight: 30 }}>
+                        {Math.round(pillar.value)}
+                        <AppText variant="footnote" tone="tertiary">
+                          {'/100'}
+                        </AppText>
+                      </AppText>
+                      {delta === null ? (
+                        <AppText variant="footnote" tone="tertiary">
+                          {'no prior week'}
+                        </AppText>
+                      ) : (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                          <Icon
+                            name={delta > 0 ? 'arrowUp' : delta < 0 ? 'arrowDown' : 'minus'}
+                            size={12}
+                            color={colors.textSecondary}
+                          />
+                          <AppText variant="footnote" tone="secondary">
+                            {delta === 0
+                              ? 'level this week'
+                              : `${delta > 0 ? '+' : MINUS}${Math.abs(delta)} this week`}
+                          </AppText>
+                        </View>
+                      )}
+                    </Pressable>
                     <View
                       style={{
                         height: 3,
-                        marginTop: 5,
                         borderRadius: 999,
                         backgroundColor: selected ? color : 'transparent',
                       }}
                     />
-                  </Pressable>
+                  </View>
                 );
               })}
             </View>
@@ -213,9 +383,8 @@ export default function Why() {
 
           <View style={{ gap: space.md }}>
             <AppText variant="caption" tone="tertiary">
-              {`HOW ${active.label.toUpperCase()} ADDS UP · ${trackedInputs.length} ${
-                trackedInputs.length === 1 ? 'INPUT' : 'INPUTS'
-              }`}
+              {`How ${pillarLabel(activeKey)} adds up · ${trackedInputs.length} ${""}
+              }${trackedInputs.length === 1 ? 'input logged' : 'inputs logged'}`}
             </AppText>
 
             <View
@@ -228,14 +397,25 @@ export default function Why() {
             >
               {active.contributions.map((item) => (
                 <View key={item.key} style={{ width: '47%', gap: space.sm }}>
-                  <SegmentBar ratio={item.ratio} color={activeColor} />
+                  <SegmentBar
+                    ratio={item.ratio}
+                    endLabel={item.tracked ? `of ${item.max}` : `0 of ${item.max}`}
+                  />
                   <View style={{ gap: 1 }}>
                     <AppText variant="callout" style={{ fontWeight: '700' }}>
                       {item.label}
                     </AppText>
-                    <AppText variant="footnote" tone="tertiary">
-                      {`${item.points} of ${item.max}`}
+                    <AppText variant="footnote" tone="secondary">
+                      {`${item.points} of ${item.max} pts`}
                     </AppText>
+                    <AppText variant="footnote" tone="tertiary" style={{ lineHeight: 16 }}>
+                      {inputNote(item)}
+                    </AppText>
+                    {item.tracked && item.lost > 0 ? (
+                      <AppText variant="caption" tone="secondary">
+                        {`${item.lost} pts still earnable`}
+                      </AppText>
+                    ) : null}
                   </View>
                 </View>
               ))}
@@ -270,17 +450,14 @@ export default function Why() {
                       <View
                         style={{
                           borderWidth: 1,
-                          borderColor: activeColor,
+                          borderColor: colors.textSecondary,
                           borderRadius: radius.pill,
                           paddingHorizontal: 9,
                           paddingVertical: 3,
                         }}
                       >
-                        <AppText
-                          variant="caption"
-                          style={{ color: activeColor, letterSpacing: 0.7 }}
-                        >
-                          BIGGEST GAIN
+                        <AppText variant="caption" tone="secondary" style={{ letterSpacing: 0.7 }}>
+                          {'MOST TO GAIN'}
                         </AppText>
                       </View>
                     ) : null}
@@ -288,7 +465,7 @@ export default function Why() {
                     <AppText variant="numeric" style={{ fontSize: 28, lineHeight: 30 }}>
                       {item.points}
                       <AppText variant="footnote" tone="tertiary">
-                        {` / ${item.max}`}
+                        {` of ${item.max} pts`}
                       </AppText>
                     </AppText>
                   </View>
@@ -303,11 +480,8 @@ export default function Why() {
                     <AppText variant="footnote" tone="tertiary" style={{ flex: 1 }}>
                       {item.display}
                     </AppText>
-                    <AppText
-                      variant="footnote"
-                      style={{ color: item.lost > 0 ? activeColor : colors.textTertiary }}
-                    >
-                      {item.lost > 0 ? `+${item.lost} pts left` : 'full'}
+                    <AppText variant="footnote" tone="secondary">
+                      {item.lost > 0 ? `${item.lost} pts left` : 'at its ceiling'}
                     </AppText>
                   </View>
                 </View>
@@ -328,21 +502,21 @@ export default function Why() {
                 variant="caption"
                 style={{ color: colors.onPrimary, letterSpacing: 0.8, fontWeight: '700' }}
               >
-                NEXT STEP
+                {`NEXT STEP · +${report.topAction.points} PTS`}
               </AppText>
               <AppText
                 variant="headline"
                 style={{ color: colors.onPrimary, fontSize: 26, lineHeight: 30 }}
               >
-                {ACTION_HINT[report.topAction.key] ?? report.topAction.label}
+                {previewFor(report.topAction.key)}
               </AppText>
               <AppText variant="footnote" style={{ color: colors.onPrimary }}>
-                {`${report.topAction.display} · ${report.topAction.points} points available`}
+                {`${report.topAction.display} · ${report.topAction.points} pts on the table`}
               </AppText>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`Go to ${pillarLabel(report.topAction.pillar)}`}
-                onPress={() => router.push(routeFor(report.topAction!.pillar) as never)}
+                accessibilityLabel={`${actionFor(report.topAction.key)}: ${previewFor(report.topAction.key)}`}
+                onPress={() => stepFor(report.topAction!.key, report.topAction!.pillar)}
                 style={({ pressed }) => ({
                   minHeight: 50,
                   borderRadius: radius.pill,
@@ -355,10 +529,7 @@ export default function Why() {
                 })}
               >
                 <AppText variant="callout" tone="primary" style={{ fontWeight: '700' }}>
-                  {`Go to ${pillarLabel(report.topAction.pillar)}`}
-                </AppText>
-                <AppText variant="callout" tone="primary">
-                  →
+                  {`${actionFor(report.topAction.key)} ${ARROW}`}
                 </AppText>
               </Pressable>
             </View>
@@ -376,3 +547,90 @@ export default function Why() {
     </Screen>
   );
 }
+
+/**
+ * The action lives in the headline area and stays pinned at the bottom while
+ * the page scrolls, so "what do I do?" is never more than a glance away.
+ */
+const NextStep = ({
+  report,
+  average,
+  onStep,
+}: {
+  report: ScoreReport;
+  average: number | null;
+  onStep: (key: string, pillar: PillarKey) => void;
+}) => {
+  const { colors } = useTheme();
+  const action = report.topAction;
+  // The line the user reads first: what to do, in the words of the change itself.
+  const step = action ? previewFor(action.key) : 'Every input is at its ceiling';
+  const note =
+    average !== null && average !== report.total
+      ? `${Math.abs(report.total - average)} points ${report.total > average ? 'above' : 'below'} your 3-month average`
+      : average !== null
+        ? 'level with your 3-month average'
+        : 'first reading';
+
+  return (
+    <View
+      style={{
+        backgroundColor: colors.background,
+        borderRadius: radius.group,
+        borderWidth: 1,
+        borderColor: colors.border,
+        padding: space.md,
+        gap: 2,
+      }}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={action ? `${step}, ${actionFor(action.key)}. ${note}.` : step}
+        onPress={() => (action ? onStep(action.key, action.pillar) : router.push('/(tabs)' as never))}
+        style={({ pressed }) => ({
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: space.md,
+          minHeight: 48,
+          borderRadius: radius.pill,
+          paddingLeft: space.lg,
+          paddingRight: 6,
+          backgroundColor: colors.primary,
+          opacity: pressed ? 0.85 : 1,
+        })}
+      >
+        <AppText variant="callout" tone="onPrimary" style={{ fontWeight: '800', flexShrink: 1 }}>
+          {step}
+        </AppText>
+        <View style={{ flex: 1 }} />
+        {action ? (
+          <AppText variant="footnote" tone="onPrimary" style={{ fontWeight: '800' }}>
+            {`+${action.points} pts`}
+          </AppText>
+        ) : null}
+        <View
+          style={{
+            minHeight: 36,
+            borderRadius: radius.pill,
+            paddingHorizontal: space.md,
+            backgroundColor: colors.background,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <AppText variant="footnote" tone="primary" style={{ fontWeight: '800' }}>
+            {action ? actionFor(action.key) : 'Done'}
+          </AppText>
+        </View>
+      </Pressable>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: space.sm }}>
+        <AppText variant="footnote" tone="tertiary">
+          {`${report.total} of 100 pts`}
+        </AppText>
+        <AppText variant="footnote" tone="secondary" style={{ textAlign: 'right' }}>
+          {note}
+        </AppText>
+      </View>
+    </View>
+  );
+};

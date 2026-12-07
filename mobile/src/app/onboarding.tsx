@@ -854,54 +854,29 @@ export default function Onboarding() {
               </AppText>
             ) : null}
 
-            <View
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 12,
-                paddingHorizontal: 22,
-                paddingTop: 12,
-                paddingBottom: Math.max(insets.bottom + 12, 24),
-                zIndex: 2,
-              }}
-            >
-              {step > 1 && !setupOnly ? (
-                <BackPill ink={palette.ink} onPress={(event) => go((step - 1) as Step)} />
-              ) : null}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ disabled: !canContinue || saving || wiping }}
-                disabled={!canContinue || saving || wiping}
-                onPress={next}
-                style={({ pressed }) => ({
-                  flex: 1,
-                  height: 62,
-                  borderRadius: 31,
-                  borderBottomWidth: 5,
-                  borderBottomColor: alpha(palette.ink, 0.78),
-                  backgroundColor: canContinue ? palette.ink : alpha(palette.ink, 0.12),
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  opacity: pressed && canContinue ? 0.86 : 1,
-                  transform: [{ translateY: pressed && canContinue ? 3 : 0 }],
-                })}
-              >
-                {saving ? (
-                  <ActivityIndicator color={palette.bg} />
-                ) : (
-                  <AppText
-                    style={{
-                      color: canContinue ? palette.bg : alpha(palette.ink, 0.4),
-                      fontFamily: fonts.black,
-                      fontSize: 18,
-                      letterSpacing: -0.2,
-                    }}
-                  >
-                    {setupOnly ? 'Finish' : 'Continue'}
-                  </AppText>
-                )}
-              </Pressable>
-            </View>
+            <FlowFooter
+              ink={palette.ink}
+              accent={palette.bg}
+              label={setupOnly || step === 3 ? 'Finish' : 'Continue'}
+              disabled={!canContinue || wiping}
+              busy={saving}
+              onPress={next}
+              onBack={
+                step > 1 && !setupOnly ? (event) => go((step - 1) as Step) : undefined
+              }
+              // A signed-in account with no profile is sent straight back here,
+              // so leaving is offered on the pre-account intro only.
+              onSkip={
+                setupOnly
+                  ? undefined
+                  : () => {
+                      // Skipping is not finishing: nothing is saved, the next
+                      // launch starts at sign-in, and the account's own setup
+                      // step picks the flow back up from step 2.
+                      void markOnboardingSeen().finally(() => router.replace('/sign-in'));
+                    }
+              }
+            />
           </View>
         </KeyboardAvoidingView>
       </View>
@@ -992,3 +967,108 @@ export default function Onboarding() {
     </View>
   );
 }
+
+/**
+ * The one forward door on a flow step: a full-width primary action plus an
+ * optional "Skip for now" link, pinned outside the scrolling content and above
+ * the system navigation bar, so the way out is never scrolled away.
+ */
+export interface FlowFooterProps {
+  /** The single forward action; the label is the promise it keeps. */
+  label: string;
+  onPress: (event: GestureResponderEvent) => void;
+  /** Leaving without finishing is offered only where it can be honoured. */
+  onSkip?: () => void;
+  skipLabel?: string;
+  disabled?: boolean;
+  busy?: boolean;
+  onBack?: (event: GestureResponderEvent) => void;
+  /** The step's own ink, with the surface it is drawn on. */
+  ink: string;
+  accent: string;
+}
+
+export const FlowFooter = ({
+  label,
+  onPress,
+  onSkip,
+  skipLabel = 'Skip for now',
+  disabled = false,
+  busy = false,
+  onBack,
+  ink,
+  accent,
+}: FlowFooterProps) => {
+  // insets.bottom is the navigation bar on edge-to-edge Android and the home
+  // indicator on iOS; the button sits above it, never on top of it.
+  const insets = useSafeAreaInsets();
+  const blocked = disabled || busy;
+
+  return (
+    <View
+      style={{
+        paddingHorizontal: 22,
+        paddingTop: 12,
+        paddingBottom: Math.max(insets.bottom + 12, 24),
+        zIndex: 2,
+      }}
+    >
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        {onBack ? <BackPill ink={ink} onPress={onBack} /> : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ disabled: blocked }}
+          disabled={blocked}
+          onPress={onPress}
+          style={({ pressed }) => ({
+            flex: 1,
+            height: 62,
+            borderRadius: 31,
+            borderBottomWidth: 5,
+            borderBottomColor: alpha(ink, 0.78),
+            backgroundColor: disabled ? alpha(ink, 0.12) : ink,
+            alignItems: 'center',
+            justifyContent: 'center',
+            opacity: pressed && !blocked ? 0.86 : 1,
+            transform: [{ translateY: pressed && !blocked ? 3 : 0 }],
+          })}
+        >
+          {busy ? (
+            <ActivityIndicator color={accent} />
+          ) : (
+            <AppText
+              style={{
+                color: disabled ? alpha(ink, 0.4) : accent,
+                fontFamily: fonts.black,
+                fontSize: 18,
+                letterSpacing: -0.2,
+              }}
+            >
+              {label}
+            </AppText>
+          )}
+        </Pressable>
+      </View>
+      {onSkip ? (
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel={skipLabel}
+          onPress={onSkip}
+          hitSlop={10}
+          style={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+        >
+          <AppText
+            style={{
+              color: alpha(ink, 0.7),
+              fontFamily: fonts.medium,
+              fontSize: 14,
+              textDecorationLine: 'underline',
+            }}
+          >
+            {skipLabel}
+          </AppText>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+};
