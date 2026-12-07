@@ -298,7 +298,17 @@ export default function TargetsScreen() {
               />
               <AppText
                 accessible
-                accessibilityLabel={`${row.label} ${row.format(current)}`}
+                accessibilityRole="adjustable"
+                accessibilityLabel={row.label}
+                accessibilityValue={{ text: row.format(current) }}
+                accessibilityHint={`Swipe up or down to change. Range ${row.format(
+                  row.min,
+                )} to ${row.format(row.max)}.`}
+                accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+                onAccessibilityAction={(event) => {
+                  if (event.nativeEvent.actionName === 'increment') adjust(row, 1);
+                  if (event.nativeEvent.actionName === 'decrement') adjust(row, -1);
+                }}
                 variant="callout"
                 style={{ minWidth: 56, textAlign: 'center', fontVariant: ['tabular-nums'] }}
               >
