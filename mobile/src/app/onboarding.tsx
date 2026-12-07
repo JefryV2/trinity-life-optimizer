@@ -854,6 +854,22 @@ export default function Onboarding() {
               </AppText>
             ) : null}
 
+            {step === 1 ? (
+              <AppText
+                style={{
+                  color: alpha(palette.ink, 0.7),
+                  fontFamily: fonts.regular,
+                  fontSize: 12,
+                  lineHeight: 17,
+                  paddingHorizontal: 22,
+                  paddingBottom: 2,
+                }}
+              >
+                We start you on sensible defaults for sleep, movement and money — change any of
+                them later in Targets.
+              </AppText>
+            ) : null}
+
             <FlowFooter
               ink={palette.ink}
               accent={palette.bg}
