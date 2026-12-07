@@ -1,3 +1,4 @@
+/* dry-run: a11y-T04 */
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
