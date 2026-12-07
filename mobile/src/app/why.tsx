@@ -310,7 +310,13 @@ export default function Why() {
           <AppText variant="body" style={{ lineHeight: 22 }}>
             {report.total === 0
               ? 'Nothing logged yet. One entry is enough to start the reading.'
-              : `Every input has a ceiling, so the total is ${report.total} of 100 points.`}
+              : `Every input has a ceiling, so the total is ${report.total} of 100 points.${
+                  averageTotal === null
+                    ? ''
+                    : averageTotal === report.total
+                      ? ' That is level with your 3-month average.'
+                      : ` That is a ${Math.abs(report.total - averageTotal)}-pt gap ${report.total > averageTotal ? 'above' : 'below'} your 3-month average.`
+                }`}
           </AppText>
 
           <View style={{ gap: space.md }}>
