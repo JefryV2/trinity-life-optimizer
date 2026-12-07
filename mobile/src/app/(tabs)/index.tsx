@@ -42,45 +42,62 @@ const Surface = ({
   );
 };
 
+type SketchColors = ReturnType<typeof useTheme>['colors'];
+
 /** A quiet route motif used when a saved GPS shape is not available. */
+const buildSketch = (colors: SketchColors) => (
+  <Svg width="100%" height={82} viewBox="0 0 160 82">
+    {[0.25, 0.5, 0.75].map((ratio) => (
+      <Line
+        key={`h-${ratio}`}
+        x1={0}
+        y1={10 + 62 * ratio}
+        x2={160}
+        y2={10 + 62 * ratio}
+        stroke={colors.separator}
+        strokeWidth={1}
+      />
+    ))}
+    {[0.25, 0.5, 0.75].map((ratio) => (
+      <Line
+        key={`v-${ratio}`}
+        x1={16 + 128 * ratio}
+        y1={10}
+        x2={16 + 128 * ratio}
+        y2={72}
+        stroke={colors.separator}
+        strokeWidth={1}
+      />
+    ))}
+    <Path
+      d="M14 66 C 28 54, 32 34, 48 38 S 66 64, 82 50 S 104 18, 122 26 S 142 48, 150 38"
+      stroke={colors.primary}
+      strokeWidth={2}
+      strokeDasharray="1 5"
+      strokeLinecap="round"
+      fill="none"
+    />
+    <Circle cx={14} cy={66} r={3} fill={colors.background} stroke={colors.primary} strokeWidth={1.6} />
+    <Circle cx={150} cy={38} r={3.4} fill={colors.primary} stroke={colors.background} strokeWidth={1.2} />
+  </Svg>
+);
+
+/**
+ * The motif reads nothing but the palette, so one element serves every render.
+ * Today re-renders on each pull-to-refresh tick, focus refetch and stale badge;
+ * returning the same element lets React skip re-committing its ten SVG nodes
+ * under the walk card instead of rebuilding them while the spinner runs.
+ */
+let sketchCache: { colors: SketchColors; node: React.ReactElement } | null = null;
+
 const RouteSketch = () => {
   const { colors } = useTheme();
-  return (
-    <Svg width="100%" height={82} viewBox="0 0 160 82">
-      {[0.25, 0.5, 0.75].map((ratio) => (
-        <Line
-          key={`h-${ratio}`}
-          x1={0}
-          y1={10 + 62 * ratio}
-          x2={160}
-          y2={10 + 62 * ratio}
-          stroke={colors.separator}
-          strokeWidth={1}
-        />
-      ))}
-      {[0.25, 0.5, 0.75].map((ratio) => (
-        <Line
-          key={`v-${ratio}`}
-          x1={16 + 128 * ratio}
-          y1={10}
-          x2={16 + 128 * ratio}
-          y2={72}
-          stroke={colors.separator}
-          strokeWidth={1}
-        />
-      ))}
-      <Path
-        d="M14 66 C 28 54, 32 34, 48 38 S 66 64, 82 50 S 104 18, 122 26 S 142 48, 150 38"
-        stroke={colors.primary}
-        strokeWidth={2}
-        strokeDasharray="1 5"
-        strokeLinecap="round"
-        fill="none"
-      />
-      <Circle cx={14} cy={66} r={3} fill={colors.background} stroke={colors.primary} strokeWidth={1.6} />
-      <Circle cx={150} cy={38} r={3.4} fill={colors.primary} stroke={colors.background} strokeWidth={1.2} />
-    </Svg>
-  );
+  const cached = sketchCache;
+  if (cached && cached.colors === colors) return cached.node;
+
+  const node = buildSketch(colors);
+  sketchCache = { colors, node };
+  return node;
 };
 
 export default function Dashboard() {
