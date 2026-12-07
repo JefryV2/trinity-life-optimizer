@@ -210,15 +210,16 @@ export const useHealth = ({ fetch = true }: { fetch?: boolean } = {}) => {
       wakeTime?: string;
       notes?: string;
     }) => {
-      const { error } = await supabase.from('sleep_records').insert({
+      const { data, error } = await supabase.from('sleep_records').insert({
         user_id: userId!,
         sleep_duration_hours: input.hours,
         sleep_quality: input.quality,
         bedtime: input.bedtime || null,
         wake_time: input.wakeTime || null,
         notes: input.notes?.trim() || null,
-      });
+      }).select('id').single();
       if (error) throw new Error(error.message);
+      return data?.id as string;
     },
     onSuccess: () => invalidate(queryClient),
   });
@@ -434,7 +435,7 @@ export const useHealth = ({ fetch = true }: { fetch?: boolean } = {}) => {
       notes?: string;
       components?: unknown;
     }) => {
-      const { error } = await supabase.from('food_entries').insert({
+      const { data, error } = await supabase.from('food_entries').insert({
         user_id: userId!,
         food_name: input.name.trim(),
         meal_type: input.meal,
@@ -451,8 +452,9 @@ export const useHealth = ({ fetch = true }: { fetch?: boolean } = {}) => {
         notes: input.notes?.trim() || null,
         components: (input.components ?? null) as Json | null,
         consumed_at: input.occurredAt ?? new Date().toISOString(),
-      });
+      }).select('id').single();
       if (error) throw new Error(error.message);
+      return data?.id as string;
     },
     onSuccess: () => invalidate(queryClient),
   });
@@ -507,7 +509,7 @@ export const useHealth = ({ fetch = true }: { fetch?: boolean } = {}) => {
       notes?: string;
       loggedAt?: string;
     }) => {
-      const { error } = await supabase.from('mental_health_logs').insert({
+      const { data, error } = await supabase.from('mental_health_logs').insert({
         user_id: userId!,
         mood_rating: input.mood,
         stress_level: input.stress,
@@ -515,8 +517,9 @@ export const useHealth = ({ fetch = true }: { fetch?: boolean } = {}) => {
         anxiety_level: input.anxiety,
         notes: input.notes?.trim() || null,
         logged_at: input.loggedAt ?? new Date().toISOString(),
-      });
+      }).select('id').single();
       if (error) throw new Error(error.message);
+      return data?.id as string;
     },
     onSuccess: () => invalidate(queryClient),
   });

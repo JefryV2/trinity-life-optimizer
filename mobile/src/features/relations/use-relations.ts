@@ -151,21 +151,37 @@ export const useRelations = () => {
       occurredAt?: string;
     }) => {
       const occurredAt = input.occurredAt ?? new Date().toISOString();
-      const { error } = await supabase.from('interactions').insert({
-        user_id: userId!,
-        relationship_id: input.relationshipId,
-        channel: input.channel,
-        duration_minutes: input.duration,
-        mood_rating: input.mood,
-        occurred_at: occurredAt,
-        notes: input.notes?.trim() || null,
-      });
+      // Select the row back so callers can undo the write they just made.
+      const { data, error } = await supabase
+        .from('interactions')
+        .insert({
+          user_id: userId!,
+          relationship_id: input.relationshipId,
+          channel: input.channel,
+          duration_minutes: input.duration,
+          mood_rating: input.mood,
+          occurred_at: occurredAt,
+          notes: input.notes?.trim() || null,
+        })
+        .select('id')
+        .single();
       if (error) throw new Error(error.message);
 
       await supabase
         .from('relationships')
         .update({ last_contact_at: occurredAt, updated_at: occurredAt })
         .eq('id', input.relationshipId);
+
+      return data?.id as string;
+    },
+    onSuccess: () => invalidate(queryClient),
+  });
+
+  /** Undo a logged interaction: delete the row and let the cache catch up. */
+  const deleteInteraction = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await supabase.from('interactions').delete().eq('id', id);
+      if (error) throw new Error(error.message);
     },
     onSuccess: () => invalidate(queryClient),
   });
@@ -287,6 +303,7 @@ export const useRelations = () => {
     addRelationship,
     updatePerson,
     logInteraction,
+    deleteInteraction,
     importCalls,
     updateInteraction,
     addGratitude,

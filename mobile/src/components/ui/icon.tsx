@@ -92,6 +92,8 @@ const GLYPH = {
   camera: 'camera-outline',
   image: 'image-outline',
   sparkles: 'sparkles-outline',
+  mic: 'mic-outline',
+  send: 'send-outline',
 } as const;
 
 export type IconName = keyof typeof GLYPH;

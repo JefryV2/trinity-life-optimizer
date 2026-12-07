@@ -33,8 +33,14 @@ const dark = {
   amber: '#FFB020',
   success: '#3CE9C2',
   danger: '#FF6B5A',
+  /** Reserved for cautionary copy and advisory chips. */
+  warning: '#FFB020',
 
   border: '#1B1B1E',
+  /** Hairline highlight along the top edge of a card. */
+  cardRim: 'rgba(255, 255, 255, 0.06)',
+  /** Translucent fill for frosted surfaces over content. */
+  glassTint: 'rgba(16, 16, 18, 0.72)',
   separator: '#17171A',
   tabBar: '#070708F2',
   overlay: 'rgba(0, 0, 0, 0.72)',
@@ -83,16 +89,31 @@ const FONT = {
 
 export const fonts = FONT;
 
+/**
+ * The one motion language: short travel, decisive curves, no bounce on entry.
+ * Components read these instead of inventing their own springs.
+ */
+export const motion = {
+  press: { scale: 0.97, opacity: 0.92 },
+  spring: {
+    press: { damping: 18, stiffness: 320, mass: 0.6 },
+    enter: { damping: 20, stiffness: 180, mass: 0.9 },
+  },
+  duration: { fast: 140, base: 220, slow: 320 },
+} as const;
+
 /** One family. Hierarchy comes from size, weight and colour. */
 export const type: Record<
   | 'display'
   | 'title'
   | 'headline'
   | 'body'
+  | 'pageTitle'
   | 'callout'
   | 'footnote'
   | 'caption'
   | 'numeric'
+  | 'numericSm'
   | 'mono',
   TextStyle
 > = {
@@ -101,6 +122,14 @@ export const type: Record<
     lineHeight: 58,
     fontWeight: '800',
     letterSpacing: -3,
+    fontFamily: FONT.black,
+  },
+  /** Full-screen flow headers: hero size, calmer tracking than display. */
+  pageTitle: {
+    fontSize: 44,
+    lineHeight: 48,
+    fontWeight: '800',
+    letterSpacing: -1.6,
     fontFamily: FONT.black,
   },
   title: {
@@ -142,6 +171,15 @@ export const type: Record<
     letterSpacing: 1.1,
     textTransform: 'uppercase',
     fontFamily: FONT.semibold,
+  },
+  /** Same tabular figures at card scale, for money and deltas inside a row. */
+  numericSm: {
+    fontSize: 24,
+    lineHeight: 28,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+    letterSpacing: -0.8,
+    fontFamily: FONT.black,
   },
   numeric: {
     fontSize: 40,
