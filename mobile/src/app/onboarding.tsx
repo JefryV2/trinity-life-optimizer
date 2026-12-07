@@ -873,17 +873,19 @@ export default function Onboarding() {
             <FlowFooter
               ink={palette.ink}
               accent={palette.bg}
-              label={setupOnly || step === 3 ? 'Finish' : 'Continue'}
+              label={step === 1 ? 'Get started' : setupOnly || step === 3 ? 'Finish' : 'Continue'}
               disabled={!canContinue || wiping}
               busy={saving}
-              onPress={next}
+              onPress={step === 1 ? () => go(2) : next}
               onBack={
                 step > 1 && !setupOnly ? (event) => go((step - 1) as Step) : undefined
               }
               // A signed-in account with no profile is sent straight back here,
-              // so leaving is offered on the pre-account intro only.
+              // so leaving is offered on the pre-account intro only. The intro
+              // itself is the answer to "do you want this?", so it is never a
+              // dead end either: its door is the labelled primary action.
               onSkip={
-                setupOnly
+                setupOnly || step === 1
                   ? undefined
                   : () => {
                       // Skipping is not finishing: nothing is saved, the next
