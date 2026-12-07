@@ -854,20 +854,38 @@ export default function Onboarding() {
               </AppText>
             ) : null}
 
+            {step === 1 ? (
+              <AppText
+                style={{
+                  color: alpha(palette.ink, 0.7),
+                  fontFamily: fonts.regular,
+                  fontSize: 12,
+                  lineHeight: 17,
+                  paddingHorizontal: 22,
+                  paddingBottom: 2,
+                }}
+              >
+                We start you on sensible defaults for sleep, movement and money — change any of
+                them later in Targets.
+              </AppText>
+            ) : null}
+
             <FlowFooter
               ink={palette.ink}
               accent={palette.bg}
-              label={setupOnly || step === 3 ? 'Finish' : 'Continue'}
+              label={step === 1 ? 'Get started' : setupOnly || step === 3 ? 'Finish' : 'Continue'}
               disabled={!canContinue || wiping}
               busy={saving}
-              onPress={next}
+              onPress={step === 1 ? () => go(2) : next}
               onBack={
                 step > 1 && !setupOnly ? (event) => go((step - 1) as Step) : undefined
               }
               // A signed-in account with no profile is sent straight back here,
-              // so leaving is offered on the pre-account intro only.
+              // so leaving is offered on the pre-account intro only. The intro
+              // itself is the answer to "do you want this?", so it is never a
+              // dead end either: its door is the labelled primary action.
               onSkip={
-                setupOnly
+                setupOnly || step === 1
                   ? undefined
                   : () => {
                       // Skipping is not finishing: nothing is saved, the next

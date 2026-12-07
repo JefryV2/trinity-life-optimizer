@@ -519,25 +519,6 @@ export default function Why() {
               <AppText variant="footnote" style={{ color: colors.onPrimary }}>
                 {`${report.topAction.display} · ${report.topAction.points} pts on the table`}
               </AppText>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`${actionFor(report.topAction.key)}: ${previewFor(report.topAction.key)}`}
-                onPress={() => stepFor(report.topAction!.key, report.topAction!.pillar)}
-                style={({ pressed }) => ({
-                  minHeight: 50,
-                  borderRadius: radius.pill,
-                  backgroundColor: colors.background,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexDirection: 'row',
-                  gap: 7,
-                  opacity: pressed ? 0.7 : 1,
-                })}
-              >
-                <AppText variant="callout" tone="primary" style={{ fontWeight: '700' }}>
-                  {`${actionFor(report.topAction.key)} ${ARROW}`}
-                </AppText>
-              </Pressable>
             </View>
           ) : null}
 
