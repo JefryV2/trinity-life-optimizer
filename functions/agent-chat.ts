@@ -37,7 +37,7 @@ const jsonRes = (res: ResponseLike, status: number, body: unknown) => {
   res.json(body);
 };
 
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 
 export default async function handler(req: RequestLike, res: ResponseLike) {
   res.set('access-control-allow-origin', '*');
