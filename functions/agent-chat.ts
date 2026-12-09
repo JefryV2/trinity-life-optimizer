@@ -91,9 +91,9 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
         body: JSON.stringify({
           systemInstruction: system ? { parts: [{ text: system }] } : undefined,
           contents: [{ role: 'user', parts: [{ text: instruction }] }],
-          generationConfig: { temperature: 1.0, topP: 0.95, maxOutputTokens: 400 },
+          generationConfig: { temperature: 0.9, topP: 0.9, maxOutputTokens: 200 },
         }),
-        signal: AbortSignal.timeout(8_000),
+        signal: AbortSignal.timeout(9_500),
       },
     );
   } catch (error) {
